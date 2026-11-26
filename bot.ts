@@ -416,6 +416,11 @@ bot.start(async (ctx) => {
   if (match) userRoom.set(userId, match[1]);
 
   await showMenu(ctx);
+
+  if (isAdmin(userId)) {
+    await setAdminCommands(userId);
+    await ctx.reply("🛠 እርስዎ አድሚን ነዎት። ፓነሉን ለመክፈት ይጫኑ:", adminPanelKeyboard());
+  }
 });
 
 bot.command("menu", async (ctx) => {
@@ -440,13 +445,11 @@ bot.command("id", (ctx) => {
 // COMMANDS — ADMINS
 // ─────────────────────────────────────────────
 
-bot.command("manage", async (ctx) => {
-  if (!isAdmin(ctx.from.id)) return;
+async function sendManage(ctx: any) {
   await ctx.reply(MANAGE_TITLE, await manageMenuKeyboard());
-});
+}
 
-bot.command("settings", async (ctx) => {
-  if (!isAdmin(ctx.from.id)) return;
+async function sendSettings(ctx: any) {
   await ctx.reply(
     `⚙️ ማዋቀሪያ\n\nየአሁኑ መረጃ፦\n` +
       `🏨 ስም: ${runtimeSettings.name}\n` +
@@ -454,10 +457,9 @@ bot.command("settings", async (ctx) => {
       `👤 የሂሳብ ስም: ${runtimeSettings.bankAccountName}\n\nለመቀየር ይምረጡ:`,
     await settingsKeyboard(ctx.from.id)
   );
-});
+}
 
-bot.command("orders", async (ctx) => {
-  if (!isAdmin(ctx.from.id)) return;
+async function sendOpenOrders(ctx: any) {
   const result = await pool.query(
     `SELECT o.id, o.room_number, o.guest_name, o.total_amount, o.status,
             STRING_AGG(oi.item_name || ' x' || oi.quantity, ', ') AS items
@@ -470,18 +472,82 @@ bot.command("orders", async (ctx) => {
   );
   if (result.rows.length === 0) return ctx.reply("ክፍት ትዕዛዝ የለም። ✅");
   for (const o of result.rows) {
-    const statusText = o.status === "confirmed" ? "✅ ተረጋግጧል — ለማድረስ ዝግጁ" : "💳 ክፍያ ተልኳል — ማረጋገጫ ይጠብቃል";
+    const statusText =
+      o.status === "confirmed"
+        ? "✅ ተረጋግጧል — ለማድረስ ዝግጁ"
+        : "💳 ክፍያ ተልኳል — ማረጋገጫ ይጠብቃል";
     const kb = orderButtons(Number(o.id), o.status);
     await ctx.reply(
       `#${o.id} — 🛏 ክፍል ${o.room_number}\n👤 ${o.guest_name || "—"}\n${o.items}\nድምር: ${o.total_amount} ብር\n${statusText}`,
       kb ? kb : undefined
     );
   }
+}
+
+async function sendReport(ctx: any) {
+  await ctx.reply(await buildReport());
+}
+
+bot.command("manage", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  await sendManage(ctx);
+});
+
+bot.command("settings", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  await sendSettings(ctx);
+});
+
+bot.command("orders", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  await sendOpenOrders(ctx);
 });
 
 bot.command("report", async (ctx) => {
   if (!isAdmin(ctx.from.id)) return;
-  await ctx.reply(await buildReport());
+  await sendReport(ctx);
+});
+
+// Button panel with everything an admin needs, one tap away.
+bot.command("admin", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  await ctx.reply("🛠 የአድሚን ፓነል — ይምረጡ:", adminPanelKeyboard());
+});
+
+function adminPanelKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("📋 ክፍት ትዕዛዞች", "admin_orders")],
+    [Markup.button.callback("🍽 የምግብ ዝርዝር አስተዳድር", "admin_manage")],
+    [Markup.button.callback("📊 የዛሬ ሪፖርት", "admin_report")],
+    [Markup.button.callback("⚙️ ማዋቀሪያ", "admin_settings")],
+    [Markup.button.callback("🛏 የክፍል ሊንኮች (QR)", "admin_roomlink_help")],
+  ]);
+}
+
+bot.action("admin_orders", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCbQuery("አልተፈቀደም።");
+  await ctx.answerCbQuery();
+  await sendOpenOrders(ctx);
+});
+bot.action("admin_manage", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCbQuery("አልተፈቀደም።");
+  await ctx.answerCbQuery();
+  await sendManage(ctx);
+});
+bot.action("admin_report", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCbQuery("አልተፈቀደም።");
+  await ctx.answerCbQuery();
+  await sendReport(ctx);
+});
+bot.action("admin_settings", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCbQuery("አልተፈቀደም።");
+  await ctx.answerCbQuery();
+  await sendSettings(ctx);
+});
+bot.action("admin_roomlink_help", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCbQuery("አልተፈቀደም።");
+  await ctx.answerCbQuery();
+  await ctx.reply("ለክፍሎች ሊንክ ለማግኘት ይላኩ:\n/roomlink 204\n/roomlink 101-120");
 });
 
 bot.command("reply", async (ctx) => {
@@ -590,6 +656,7 @@ bot.action(/^rm_admin_(\d+)$/, async (ctx) => {
   if (targetId === SUPER_ADMIN_ID) return ctx.answerCbQuery("ዋና አድሚን ሊወገድ አይችልም።");
   await pool.query(`DELETE FROM admins WHERE telegram_id = $1`, [targetId]);
   adminIdsCache.delete(targetId);
+  await clearAdminCommands(targetId);
   await ctx.answerCbQuery("ተወግዷል ✅");
   try {
     await ctx.editMessageText(`✅ አድሚን ${targetId} ተወግዷል።`);
@@ -886,6 +953,7 @@ bot.on("text", async (ctx) => {
       );
       adminIdsCache.add(newAdminId);
       adminEditState.delete(userId);
+      await setAdminCommands(newAdminId);
       await ctx.reply(`✅ አድሚን ${newAdminId} ታክሏል።`);
       try {
         await bot.telegram.sendMessage(
@@ -1015,6 +1083,49 @@ bot.on("photo", async (ctx) => {
 });
 
 // ─────────────────────────────────────────────
+// TELEGRAM COMMAND MENU (the "/" button next to the message box)
+// ─────────────────────────────────────────────
+
+const GUEST_COMMANDS = [
+  { command: "start", description: "🍽 ምናሌ ክፈት" },
+  { command: "menu", description: "🍽 የምግብ ዝርዝር" },
+  { command: "room", description: "🛏 የክፍል ቁጥር ያስገቡ" },
+  { command: "id", description: "🆔 የቴሌግራም ID ያሳይ" },
+];
+
+const ADMIN_COMMANDS = [
+  { command: "admin", description: "🛠 የአድሚን ፓነል (አዝራሮች)" },
+  { command: "orders", description: "📋 ክፍት ትዕዛዞች" },
+  { command: "manage", description: "🍽 የምግብ ዝርዝር አስተዳድር" },
+  { command: "report", description: "📊 የዛሬ ሪፖርት" },
+  { command: "settings", description: "⚙️ ማዋቀሪያ" },
+  { command: "roomlink", description: "🛏 የክፍል QR ሊንኮች" },
+  { command: "reply", description: "💬 ለእንግዳ መልስ ላክ" },
+  ...GUEST_COMMANDS,
+];
+
+async function setAdminCommands(adminId: number) {
+  try {
+    await bot.telegram.setMyCommands(ADMIN_COMMANDS, {
+      scope: { type: "chat", chat_id: adminId },
+    });
+  } catch {
+    // The admin hasn't opened the bot yet; they get the list after their first /start.
+  }
+}
+
+async function clearAdminCommands(adminId: number) {
+  try {
+    await bot.telegram.deleteMyCommands({ scope: { type: "chat", chat_id: adminId } });
+  } catch {}
+}
+
+async function registerCommands() {
+  await bot.telegram.setMyCommands(GUEST_COMMANDS);
+  for (const adminId of adminIdsCache) await setAdminCommands(adminId);
+}
+
+// ─────────────────────────────────────────────
 // STARTUP
 // ─────────────────────────────────────────────
 
@@ -1025,6 +1136,7 @@ ensureTables()
   .then(() => {
     console.log(`${runtimeSettings.name} bot is running.`);
     scheduleNightlyReport();
+    return registerCommands();
   })
   .catch((err) => console.error("Startup error:", err));
 
